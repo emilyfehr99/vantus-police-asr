@@ -14,9 +14,8 @@ import argparse
 import os
 from typing import Dict, Any
 
-import datasets
 import numpy as np
-import soundfile as sf
+import librosa
 from datasets import Audio, Dataset, DatasetDict, load_dataset
 
 
@@ -71,14 +70,17 @@ def prepare_dataset(
     base_ds = Dataset.from_list(rows)
     print(f"[HF] Loaded {len(base_ds)} base rows.")
 
-    # Cast to Audio at 16kHz mono for Whisper.
-    base_ds = base_ds.cast_column("audio", Audio(sampling_rate=16000))
+    # Keep Audio column as paths only; we will decode with librosa to avoid torchcodec issues.
+    base_ds = base_ds.cast_column("audio", Audio(sampling_rate=16000, mono=True, decode=False))
 
     def _map_segment(batch: Dict[str, Any]) -> Dict[str, Any]:
         audio = batch["audio"]
-        arr = np.asarray(audio["array"], dtype=np.float32)
-        sr = int(audio["sampling_rate"])
-        seg = segment_audio(arr, sr, segment_seconds=segment_seconds)
+        # audio is a dict with 'path' (local cached file); decode via librosa
+        path = audio.get("path")
+        if not path:
+            raise ValueError("Expected 'audio' to contain a 'path' field.")
+        arr, sr = librosa.load(path, sr=16000, mono=True)
+        seg = segment_audio(arr.astype(np.float32), sr, segment_seconds=segment_seconds)
         # Flatten segments so each row becomes multiple segment rows.
         out_audio = []
         dataset_id = []
